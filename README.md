@@ -14,46 +14,71 @@
 
 ## 首次启动
 
-在项目根目录执行，先准备自己的本地配置。所有 `.env.example` 均为占位值，不能直接用于部署。
+准备 Node.js 22、pnpm 12.4.2、Docker Desktop 和微信开发者工具。以下命令在项目根目录执行，已下载源码的读者可从 `pnpm install` 开始。
 
 ```sh
+git clone https://github.com/zhangjq502-dev/morishop.git
+cd morishop
 pnpm install
 cp .env.example .env
 cp apps/server/.env.example apps/server/.env
 cp apps/miniapp/.env.example apps/miniapp/.env
 ```
 
-编辑根 `.env`，设置两个本地数据库密码。启动 Docker Desktop 后：
+### 1. 配置本地环境
+
+| 文件 | 需要确认的值 |
+| --- | --- |
+| 根目录 `.env` | 设置本地专用的 `MYSQL_ROOT_PASSWORD` 和 `MYSQL_PASSWORD`。 |
+| `apps/server/.env` | `DATABASE_URL` 使用 `mysql://morishop:<应用密码>@127.0.0.1:3307/morishop`，应用密码与根目录的 `MYSQL_PASSWORD` 一致。连接串中的特殊字符需进行 URL 编码。设置至少 12 位的 `ADMIN_PASSWORD`，保留演示配置 `NODE_ENV=development` 和 `ENABLE_MOCK=true`。 |
+| `apps/miniapp/.env` | 保留模板里的 `VITE_API_URL=http://127.0.0.1:3000/api/v1` 和 `VITE_ENABLE_MOCK=true`，用于同一台电脑上的模拟器演示。 |
+
+本地密码和真实微信登录凭证只放在本机环境文件中。使用已有的独立 MySQL 时，可跳过 Docker 步骤，并把 `DATABASE_URL` 改为对应实例。
+
+### 2. 启动数据库并导入演示商品
+
+打开 Docker Desktop，等引擎运行后执行：
 
 ```sh
-docker compose up -d --wait
-```
-
-编辑 `apps/server/.env`，使 DATABASE_URL 与根 `.env` 中的应用密码一致；设置至少 12 位 ADMIN_PASSWORD。含特殊字符的 URL 密码需百分号编码。也可使用自己的隔离 MySQL 8 数据库，无需 Docker。
-
-```sh
-pnpm run db:generate
-pnpm --filter @morishop/server exec prisma migrate deploy
+docker compose up -d --wait &&
+pnpm run db:generate &&
+pnpm --filter @morishop/server exec prisma migrate deploy &&
 pnpm run db:seed
 ```
 
-如果 Prisma 官方二进制域名无法解析，可只为本次生成指定镜像：
+这四步依次启动 MySQL、生成 Prisma 客户端、执行数据库迁移和写入演示商品。看到「演示数据就绪」后继续下一步。已有本地配置时，平时启动可以直接用 `docker compose up -d --wait` 和下一节的开发命令。拉取包含数据库变更的版本后，重新生成客户端并执行迁移。演示种子仅在需要导入演示数据时执行。
+
+如果仅 Prisma 官方引擎下载失败，可以用下面的命令替代上面的客户端生成步骤，然后继续执行迁移和种子脚本：
 
 ```sh
 PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma pnpm run db:generate
 ```
 
-三个终端分别运行：
+### 3. 启动 API 和微信小程序
+
+在项目根目录打开两个终端，每个终端运行一条命令。后台页面需要时再开第三个终端。
+
+| 用途 | 命令 | 就绪后 |
+| --- | --- | --- |
+| API | `pnpm run dev:server` | 终端显示 `MoriShop API`，端口为 `3000`。 |
+| 微信小程序 | `pnpm run dev:mp-weixin` | 终端显示 `Build complete. Watching for changes...`，开发编译已完成。 |
+| 管理后台 | `pnpm run dev:admin` | 打开 [本地管理后台](http://127.0.0.1:5173)，账号为 `admin`，密码为配置的 `ADMIN_PASSWORD`。`ADMIN_ORIGIN` 应与实际后台地址一致。 |
+
+在微信开发者工具中导入 `apps/miniapp/dist/dev/mp-weixin`，选择小程序模式并点击「编译」。使用自己的小程序 AppID 时，将它配置在 `apps/miniapp/src/manifest.json`。同机模拟器调试本地 API 时，可在开发者工具的本地设置中关闭合法域名校验。真机要使用手机可访问的 HTTPS API 和微信配置的合法域名。
+
+### 首页有界面但没有商品
+
+小程序编译完成后，首页的静态内容可以先显示。商品来自 API 对 MySQL 的查询。先在电脑浏览器或新终端检查两个接口：
 
 ```sh
-pnpm run dev:server
-pnpm run dev:admin
-pnpm run dev:mp-weixin
+curl -fsS http://127.0.0.1:3000/api/v1/health
+curl -fsS http://127.0.0.1:3000/api/v1/home
 ```
 
-后台访问 `http://127.0.0.1:5173`；账号 `admin`，密码为你设置的 ADMIN_PASSWORD。`ADMIN_ORIGIN` 与后台来源一致（例如 http://127.0.0.1:5173）。API 健康检查 `/api/v1/health`。
-
-微信开发者工具导入 `apps/miniapp/dist/dev/mp-weixin`。在 manifest.json 填自己的小程序 AppID。开发工具本机联调可关闭合法域名校验；真机需可访问的 HTTPS API、合法域名和对应 AppID。API 默认只监听 127.0.0.1；真机应通过正确配置的 HTTPS 代理访问。不要把 AppSecret 放到小程序。
+- `health` 连不上时，检查运行 `pnpm run dev:server` 的终端。确认后端已启动、仍在运行，并监听 `3000` 端口。
+- `health` 成功而 `home` 报错时，用 `docker compose ps` 检查 MySQL 是否健康。再看后端终端的 Prisma 报错，核对 `apps/server/.env` 的 `DATABASE_URL` 和迁移是否成功。
+- `home` 成功但 `data.products.items` 为空时，确认已经在同一个开发数据库执行 `pnpm run db:seed`。
+- `home` 已返回商品时，回到模拟器点错误提示下方的重试按钮或重新编译。若仍失败，在开发者工具的 Network 或 Console 查看实际请求地址和错误，核对 `VITE_API_URL` 与合法域名设置。修改小程序的 `.env` 后需重启编译进程。
 
 ## 演示登录和支付
 
