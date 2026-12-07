@@ -1,0 +1,28 @@
+{
+  "name": "morishop",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.4.2",
+  "scripts": {
+    "dev:mp-weixin": "pnpm --filter @morishop/miniapp run dev:mp-weixin",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev:server": "pnpm --filter @morishop/server run dev",
+    "dev:admin": "pnpm --filter @morishop/admin run dev",
+    "test": "pnpm --filter @morishop/server run test",
+    "db:generate": "pnpm --filter @morishop/server exec prisma generate",
+    "db:push": "pnpm --filter @morishop/server exec prisma db push",
+    "db:seed": "pnpm --filter @morishop/server run seed",
+    "db:seed:bulk": "pnpm --filter @morishop/server run seed:bulk"
+  },
+  "devDependencies": {
+    "eslint": "9.39.1",
+    "eslint-plugin-vue": "10.5.1",
+    "typescript-eslint": "8.46.4",
+    "prettier": "3.6.2",
+    "typescript": "5.6.3"
+  }
+}

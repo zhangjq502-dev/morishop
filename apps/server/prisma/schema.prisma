@@ -1,0 +1,192 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "mysql"
+ url = env("DATABASE_URL")
+}
+model User {
+ id String @id @default(cuid())
+ openid String @unique
+ nickname String @default("森选用户")
+ createdAt DateTime @default(now())
+ addresses Address[]
+ carts Cart[]
+ orders Order[]
+ coupons UserCoupon[]
+ sessions Session[]
+}
+// 用户与管理员会话共用此表，主键保存 Token 摘要，关联字段区分两类身份。
+model Session {
+ id String @id
+ userId String?
+ user User? @relation(fields:[userId],references:[id],onDelete:Cascade)
+ adminId String?
+ admin Admin? @relation(fields:[adminId],references:[id],onDelete:Cascade)
+ expiresAt DateTime
+}
+model Admin {
+ id String @id @default(cuid())
+ username String @unique
+ passwordHash String
+ sessions Session[]
+}
+model Address {
+ id String @id @default(cuid())
+ userId String
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ receiver String
+ phone String
+ region String
+ detail String
+ isDefault Boolean @default(false)
+ @@index([userId])
+}
+model Category {
+ id String @id @default(cuid())
+ name String
+ sort Int @default(0)
+ status Boolean @default(true)
+ products Product[]
+}
+model Product {
+ id String @id @default(cuid())
+ categoryId String
+ category Category @relation(fields:[categoryId],references:[id])
+ name String
+ tagline String
+ priceCents BigInt @default(0)
+ description String @db.Text
+ image String
+ status Boolean @default(true)
+ skus Sku[]
+ @@index([categoryId,status])
+}
+// SKU 表表示可购买的商品规格，单价以分存储，version 用于库存更新时检测并发修改。
+model Sku {
+ id String @id @default(cuid())
+ productId String
+ product Product @relation(fields:[productId],references:[id])
+ skuCode String @unique
+ specs Json
+ priceCents BigInt
+ stock Int
+ version Int @default(0)
+ carts Cart[]
+ reservations Reservation[]
+}
+// 同一用户与同一 SKU 只有一条购物车记录，再次加入时更新数量。
+model Cart {
+ id String @id @default(cuid())
+ userId String
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ skuId String
+ sku Sku @relation(fields:[skuId],references:[id])
+ quantity Int
+ @@unique([userId,skuId])
+}
+// 同一用户的幂等键唯一，通过请求摘要识别重复下单；待支付订单可以按状态和过期时间扫描。
+model Order {
+ id String @id @default(cuid())
+ orderNo String @unique
+ userId String
+ user User @relation(fields:[userId],references:[id])
+ idempotencyKey String
+ requestHash String
+ status String @default("PENDING_PAYMENT")
+ goodsAmountCents BigInt
+ discountCents BigInt
+ shippingCents BigInt
+ payableCents BigInt
+ receiverSnapshot Json
+ expireAt DateTime
+ createdAt DateTime @default(now())
+ items OrderItem[]
+ payment Payment?
+ reservations Reservation[]
+ coupon UserCoupon?
+ shipment Shipment?
+ refund Refund?
+ @@unique([userId,idempotencyKey])
+ @@index([status,expireAt])
+}
+// 保存下单时的商品名称、规格和价格，确保之后调整商品信息时订单明细仍能按成交内容展示。
+model OrderItem {
+ id String @id @default(cuid())
+ orderId String
+ order Order @relation(fields:[orderId],references:[id])
+ skuId String
+ productName String
+ image String
+ skuSnapshot Json
+ priceCents BigInt
+ quantity Int
+}
+model Payment {
+ id String @id @default(cuid())
+ orderId String @unique
+ order Order @relation(fields:[orderId],references:[id])
+ status String @default("PENDING")
+ method String @default("MOCK")
+ paidAt DateTime?
+ transactionNo String? @unique
+}
+// 记录下单时扣减的 SKU 数量，取消时据此恢复库存，支付成功后转为已消耗。
+model Reservation {
+ id String @id @default(cuid())
+ orderId String
+ order Order @relation(fields:[orderId],references:[id])
+ skuId String
+ sku Sku @relation(fields:[skuId],references:[id])
+ quantity Int
+ status String @default("RESERVED")
+ @@unique([orderId,skuId])
+}
+model Coupon {
+ id String @id @default(cuid())
+ name String
+ thresholdCents BigInt
+ valueCents BigInt
+ validFrom DateTime
+ validTo DateTime
+ totalQuantity Int
+ claimed Int @default(0)
+ users UserCoupon[]
+}
+// 一名用户对一张券有一条持券记录。下单占用时记录关联订单，取消时可以释放。
+model UserCoupon {
+ id String @id @default(cuid())
+ userId String
+ user User @relation(fields:[userId],references:[id])
+ couponId String
+ coupon Coupon @relation(fields:[couponId],references:[id])
+ status String @default("AVAILABLE")
+ usedOrderId String? @unique
+ order Order? @relation(fields:[usedOrderId],references:[id])
+ @@unique([userId,couponId])
+}
+model Shipment {
+ id String @id @default(cuid())
+ orderId String @unique
+ order Order @relation(fields:[orderId],references:[id])
+ carrier String
+ trackingNo String
+ shippedAt DateTime @default(now())
+}
+model Refund {
+ id String @id @default(cuid())
+ orderId String @unique
+ order Order @relation(fields:[orderId],references:[id])
+ amountCents BigInt
+ reason String
+ status String @default("PENDING")
+ createdAt DateTime @default(now())
+}
+model Banner {
+ id String @id @default(cuid())
+ title String
+ image String
+ link String
+ sort Int @default(0)
+ status Boolean @default(true)
+}
