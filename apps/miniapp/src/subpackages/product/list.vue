@@ -71,7 +71,13 @@ async function loadCategories() {
 }
 
 onLoad((q) => {
-  keyword.value = q?.keyword || '';
+  const incomingKeyword = q?.keyword || '';
+  // 微信路由参数保留了上个页面写入的编码，先解码再构造 API 查询。
+  try {
+    keyword.value = decodeURIComponent(incomingKeyword);
+  } catch {
+    keyword.value = incomingKeyword;
+  }
   categoryId.value = q?.categoryId || '';
   void loadCategories();
   void reload();

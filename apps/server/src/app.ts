@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from './db';
 import { ensure, HttpError } from './errors';
 import { token, digest, verifyPassword } from './security';
+import { readAvatar, storeAvatar } from './modules/user/avatar';
 import {
   quote,
   createOrder,
@@ -45,6 +46,13 @@ const categorySchema = z.object({
 const skuSchema = z.object({
   id: id.optional(),
   skuCode: id,
+  image: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((value) => value || null)
+    .nullable()
+    .optional(),
   specs: z.record(z.string().min(1)),
   priceCents: z.number().int().min(1).max(100000000),
   stock: z.number().int().min(0).max(1000000),
@@ -148,8 +156,16 @@ export function createApp() {
   const auth = async (req: Request, res: Response, next: NextFunction) => {
     const raw = req.headers.authorization?.replace(/^Bearer /, '');
     ensure(raw, 401, '请先登录');
-    const session = await db.session.findUnique({ where: { id: digest(raw) } });
+    const session = await db.session.findUnique({
+      where: { id: digest(raw) },
+      include: { user: { select: { openid: true } } },
+    });
     ensure(session && session.expiresAt > new Date(), 401, '登录已过期');
+    ensure(
+      !session.user?.openid.startsWith('mock:'),
+      401,
+      '请使用微信重新登录',
+    );
     res.locals.userId = session.userId;
     res.locals.adminId = session.adminId;
     next();
@@ -190,44 +206,49 @@ export function createApp() {
   app.get('/api/v1/health', (_req, res) => ok(res, { status: 'ok' }));
   // 正式流程在服务端用微信 code 换取 openid，再把微信身份映射到应用用户并签发自己的会话。
   app.post('/api/v1/auth/wechat/login', async (req, res) => {
-    const input = z
-      .object({
-        code: z.string().min(1).max(200),
-        mockId: z.string().min(1).max(60).optional(),
-      })
+    const { code } = z
+      .object({ code: z.string().min(1).max(200) })
+      .strict()
       .parse(req.body);
-    let openid: string;
-    if (input.mockId) {
-      ensure(mockEnabled(), 403, '当前环境禁止模拟登录');
-      openid = 'mock:' + input.mockId;
-    } else {
-      ensure(
-        process.env.WECHAT_APPID && process.env.WECHAT_SECRET,
-        503,
-        '微信登录尚未配置',
-      );
-      const url = new URL('https://api.weixin.qq.com/sns/jscode2session');
-      url.search = new URLSearchParams({
-        appid: process.env.WECHAT_APPID,
-        secret: process.env.WECHAT_SECRET,
-        js_code: input.code,
-        grant_type: 'authorization_code',
-      }).toString();
-      const result: unknown = await (
-        await fetch(url, { signal: AbortSignal.timeout(8000) })
-      ).json();
-      const data = z.object({ openid: z.string() }).safeParse(result);
-      ensure(data.success, 401, '微信登录凭证无效');
-      openid = data.data.openid;
+    const appId = process.env.WECHAT_APPID?.trim();
+    const secret = process.env.WECHAT_SECRET?.trim();
+    ensure(
+      appId &&
+        /^wx[0-9a-f]{16}$/i.test(appId) &&
+        secret &&
+        !secret.startsWith('REPLACE_'),
+      503,
+      '微信登录尚未配置，请检查服务端的小程序 AppID 和 AppSecret',
+    );
+    const url = new URL('https://api.weixin.qq.com/sns/jscode2session');
+    url.search = new URLSearchParams({
+      appid: appId,
+      secret,
+      js_code: code,
+      grant_type: 'authorization_code',
+    }).toString();
+
+    let result: unknown;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('WeChat service response failed');
+      result = await response.json();
+    } catch {
+      // 避免把包含 AppSecret 的上游请求地址带到错误响应或日志。
+      throw new HttpError(502, '微信登录服务暂时不可用，请稍后重试');
     }
+    const data = z.object({ openid: z.string().min(1) }).safeParse(result);
+    ensure(data.success, 401, '微信登录凭证无效，请核对小程序 AppID 后重试');
+    const { openid } = data.data;
     const u = await db.user.upsert({
       where: { openid },
       create: { openid },
       update: {},
     });
+    const avatarUrl = await readAvatar(u.id);
     ok(res, {
       token: await session(u.id, null),
-      user: { id: u.id, nickname: u.nickname },
+      user: { id: u.id, nickname: u.nickname, avatarUrl },
     });
   });
   app.post('/api/v1/auth/admin/login', async (req, res) => {
@@ -368,6 +389,7 @@ export function createApp() {
           skus: {
             create: skus.map((s) => ({
               skuCode: s.skuCode,
+              image: s.image,
               specs: s.specs,
               stock: s.stock,
               priceCents: BigInt(s.priceCents),
@@ -661,7 +683,39 @@ export function createApp() {
       where: { id: res.locals.userId },
       select: { id: true, nickname: true, createdAt: true },
     });
-    ok(res, u);
+    ensure(u, 404, '用户不存在');
+    ok(res, { ...u, avatarUrl: await readAvatar(u.id) });
+  });
+  app.patch('/api/v1/me', async (req, res) => {
+    const { nickname } = z
+      .object({
+        nickname: z
+          .string()
+          .trim()
+          .min(1, '请输入昵称')
+          .max(30, '昵称最多 30 个字'),
+      })
+      .strict()
+      .parse(req.body);
+    const profile = await db.user.update({
+      where: { id: res.locals.userId },
+      data: { nickname },
+      select: { nickname: true },
+    });
+    ok(res, profile);
+  });
+  app.patch('/api/v1/me/avatar', async (req, res) => {
+    const { base64 } = z
+      .object({
+        base64: z
+          .string()
+          .min(1)
+          .max(128 * 1024),
+      })
+      .strict()
+      .parse(req.body);
+    const avatarUrl = await storeAvatar(res.locals.userId, base64);
+    ok(res, { avatarUrl });
   });
   app.get('/api/v1/addresses', async (_req, res) =>
     ok(
@@ -821,6 +875,14 @@ export function createApp() {
       discountCents: q.discountCents,
       shippingCents: q.shippingCents,
       payableCents: q.payableCents,
+      items: q.lines.map(({ sku, quantity }) => ({
+        skuId: sku.id,
+        productName: sku.product.name,
+        image: sku.image || sku.product.image,
+        skuSnapshot: sku.specs,
+        priceCents: sku.priceCents,
+        quantity,
+      })),
     });
   });
   app.post('/api/v1/orders', async (req, res) => {

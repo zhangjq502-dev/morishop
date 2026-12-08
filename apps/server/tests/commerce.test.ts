@@ -1,8 +1,8 @@
-import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import supertest from 'supertest';
 import { createApp } from '../src/app';
 import { db } from '../src/db';
-import { hashPassword } from '../src/security';
+import { digest, hashPassword } from '../src/security';
 import { expireOrders } from '../src/modules/order/service';
 import { formatPrice, matchSku } from '@morishop/shared';
 // 套件会清空测试数据再构造新场景，只允许使用专门的 morishop_test 数据库。
@@ -10,6 +10,8 @@ if (!process.env.DATABASE_URL?.includes('morishop_test'))
   throw new Error('测试仅允许 morishop_test 数据库');
 process.env.ENABLE_MOCK = 'true';
 process.env.NODE_ENV = 'test';
+process.env.WECHAT_APPID = 'wx0000000000000000';
+process.env.WECHAT_SECRET = 'test-wechat-secret-only';
 const api = supertest(createApp());
 let userToken = '',
   otherToken = '',
@@ -32,6 +34,25 @@ async function order(
       ...(couponId ? { couponId } : {}),
     });
 }
+// 在测试里替换微信的上游响应，应用仍走真实的 code 换用户会话流程。
+async function loginViaWechat(code: string) {
+  const upstream = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      expect(url.hostname).toBe('api.weixin.qq.com');
+      expect(url.searchParams.get('js_code')).toBe(code);
+      return Response.json({ openid: 'test-wechat-' + code });
+    });
+  try {
+    const response = await api.post('/api/v1/auth/wechat/login').send({ code });
+    expect(response.status).toBe(200);
+    return response.body.data as { token: string; user: { id: string } };
+  } finally {
+    upstream.mockRestore();
+  }
+}
+
 // 按外键依赖先清理子表，再创建测试商品、用户会话和管理员，后续请求使用这组固定场景。
 beforeAll(async () => {
   await db.session.deleteMany();
@@ -77,16 +98,8 @@ beforeAll(async () => {
       passwordHash: hashPassword('test-password-only'),
     },
   });
-  userToken = (
-    await api
-      .post('/api/v1/auth/wechat/login')
-      .send({ code: 'test', mockId: 'buyer' })
-  ).body.data.token;
-  otherToken = (
-    await api
-      .post('/api/v1/auth/wechat/login')
-      .send({ code: 'test', mockId: 'other' })
-  ).body.data.token;
+  userToken = (await loginViaWechat('buyer')).token;
+  otherToken = (await loginViaWechat('other')).token;
   adminToken = (
     await api
       .post('/api/v1/auth/admin/login')
@@ -127,6 +140,35 @@ describe('商城真实数据库链路', () => {
     expect(
       (await api.get('/api/v1/admin/orders').set(bearer(userToken))).status,
     ).toBe(403);
+  });
+  it('结算报价返回服务端商品明细并合并相同规格', async () => {
+    const result = await api
+      .post('/api/v1/orders/preview')
+      .set(bearer(userToken))
+      .send({
+        addressId,
+        items: [
+          { skuId, quantity: 1 },
+          { skuId, quantity: 2 },
+        ],
+      });
+    expect(result.status).toBe(200);
+    expect(result.body.data).toEqual({
+      goodsAmountCents: 30000,
+      discountCents: 0,
+      shippingCents: 0,
+      payableCents: 30000,
+      items: [
+        {
+          skuId,
+          productName: '测试商品',
+          image: '/static/product-1.png',
+          skuSnapshot: { 颜色: '原色' },
+          priceCents: 10000,
+          quantity: 3,
+        },
+      ],
+    });
   });
   it('服务端报价拒绝客户端总价并校验地址归属', async () => {
     const bad = await api
@@ -362,31 +404,39 @@ describe('商城真实数据库链路', () => {
       (await db.order.findUniqueOrThrow({ where: { id: o.id } })).status,
     ).toBe('CLOSED');
   });
-  it('生产环境禁止模拟入口', async () => {
+  it('生产环境禁止模拟支付', async () => {
     process.env.NODE_ENV = 'production';
-    expect(
-      (
-        await api
-          .post('/api/v1/payments/mock/confirm')
-          .set(bearer(userToken))
-          .send({ orderId: 'test' })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await api
-          .post('/api/v1/auth/wechat/login')
-          .send({ code: 'test', mockId: 'bad' })
-      ).status,
-    ).toBe(403);
-    process.env.NODE_ENV = 'test';
+    try {
+      const result = await api
+        .post('/api/v1/payments/mock/confirm')
+        .set(bearer(userToken))
+        .send({ orderId: 'test' });
+      expect(result.status).toBe(403);
+    } finally {
+      process.env.NODE_ENV = 'test';
+    }
+  });
+  it('拒绝模拟登录请求与历史模拟账号会话', async () => {
+    const login = await api
+      .post('/api/v1/auth/wechat/login')
+      .send({ code: 'test', mockId: 'demo-user' });
+    expect(login.status).toBe(400);
+
+    const user = await db.user.create({ data: { openid: 'mock:legacy-test' } });
+    const rawToken = 'legacy-demo-token';
+    await db.session.create({
+      data: {
+        id: digest(rawToken),
+        userId: user.id,
+        expiresAt: new Date(Date.now() + 60000),
+      },
+    });
+    expect((await api.get('/api/v1/me').set(bearer(rawToken))).status).toBe(
+      401,
+    );
   });
   it('会话过期失效', async () => {
-    const v = (
-      await api
-        .post('/api/v1/auth/wechat/login')
-        .send({ code: 'test', mockId: 'expired' })
-    ).body.data;
+    const v = await loginViaWechat('expired');
     await db.session.updateMany({
       where: { userId: v.user.id },
       data: { expiresAt: new Date(0) },
@@ -423,6 +473,7 @@ describe('商城真实数据库链路', () => {
       skus: [
         {
           skuCode: 'ADMIN-CREATE',
+          image: '/static/product-3.png',
           specs: { 颜色: '白色' },
           priceCents: 8888,
           stock: 5,
@@ -436,6 +487,18 @@ describe('商城真实数据库链路', () => {
     expect(product.status).toBe(200);
     const detail = await api.get('/api/v1/products/' + product.body.data.id);
     expect(detail.body.data.priceCents).toBe(8888);
+    const createdSku = detail.body.data.skus[0];
+    expect(createdSku.image).toBe('/static/product-3.png');
+    const productPath = '/api/v1/admin/products/' + product.body.data.id;
+    const updated = await api
+      .patch(productPath)
+      .set(bearer(adminToken))
+      .send({
+        ...payload,
+        skus: [{ ...payload.skus[0], id: createdSku.id, image: null }],
+      });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.skus[0].image).toBeNull();
     expect(
       (
         await api

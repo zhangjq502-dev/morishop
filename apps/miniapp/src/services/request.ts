@@ -53,7 +53,8 @@ function send<T>(
       },
       success(res) {
         const body = res.data as ApiResponse<T>;
-        if (res.statusCode === 401) {
+        // 微信换码失败也会返回 401，登录页直接显示原因。
+        if (res.statusCode === 401 && path !== '/auth/wechat/login') {
           uni.removeStorageSync('token');
           invalidate();
           uni.navigateTo({ url: '/subpackages/auth/login' });

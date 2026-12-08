@@ -59,6 +59,8 @@ export function formatPrice(cents: number): string {
 export interface Sku {
   id: string;
   skuCode: string;
+  /** 为空时使用所属商品的封面。 */
+  image?: string | null;
   specs: Record<string, string>;
   priceCents: number;
   stock: number;
@@ -109,6 +111,17 @@ export interface Quote {
   shippingCents: number;
   payableCents: number;
 }
+export interface CheckoutLine {
+  skuId: string;
+  productName: string;
+  image: string;
+  skuSnapshot: Record<string, string>;
+  priceCents: number;
+  quantity: number;
+}
+export interface CheckoutQuote extends Quote {
+  items: CheckoutLine[];
+}
 export interface Refund {
   id: string;
   orderId: string;
@@ -123,15 +136,7 @@ export interface Order extends Quote {
   createdAt: string;
   expireAt: string;
   receiverSnapshot: Omit<Address, 'id' | 'isDefault'>;
-  items: {
-    id: string;
-    skuId: string;
-    productName: string;
-    image: string;
-    skuSnapshot: Record<string, string>;
-    priceCents: number;
-    quantity: number;
-  }[];
+  items: (CheckoutLine & { id: string })[];
   payment: { status: string } | null;
   shipment: { carrier: string; trackingNo: string } | null;
   refund: Refund | null;

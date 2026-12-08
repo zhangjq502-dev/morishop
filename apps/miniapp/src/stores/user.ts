@@ -4,6 +4,7 @@ import { request } from '../services/request';
 export interface Profile {
   id: string;
   nickname: string;
+  avatarUrl: string | null;
 }
 
 /**
@@ -25,15 +26,65 @@ export const useUserStore = defineStore('user', {
       this.token = token;
       uni.setStorageSync('token', token);
     },
+    async loginWithWechat() {
+      let code: string | undefined;
+      try {
+        const result = await uni.login({ provider: 'weixin' });
+        code = result.code;
+      } catch {
+        throw new Error('微信授权失败，请重试');
+      }
+      if (!code) throw new Error('微信未返回登录凭证，请重试');
+
+      // 使用微信临时 code 向业务服务端换会话，并同步本地登录状态。
+      const session = await request<{ token: string; user: Profile }>(
+        '/auth/wechat/login',
+        'POST',
+        { code },
+      );
+      this.setToken(session.token);
+      this.profile = session.user;
+      return session.user;
+    },
     /** 页面 onShow 调用：用同一个入口保持资料同步 */
     async syncProfile() {
       if (!this.token) {
         this.profile = null;
         return null;
       }
-      const profile = await request<Profile>('/me');
-      this.profile = profile;
-      return profile;
+      const token = this.token;
+      const previous = this.profile;
+      try {
+        const profile = await request<Profile>('/me');
+        // 避免请求期间完成的资料编辑被旧结果覆盖。
+        if (this.token === token && this.profile === previous)
+          this.profile = profile;
+        return profile;
+      } catch (error) {
+        if (!uni.getStorageSync('token')) {
+          this.token = '';
+          this.profile = null;
+        }
+        throw error;
+      }
+    },
+    async saveNickname(nickname: string) {
+      const token = this.token;
+      const update = await request<Pick<Profile, 'nickname'>>('/me', 'PATCH', {
+        nickname,
+      });
+      if (this.token === token && this.profile)
+        this.profile = { ...this.profile, ...update };
+    },
+    async saveAvatar(base64: string) {
+      const token = this.token;
+      const update = await request<Pick<Profile, 'avatarUrl'>>(
+        '/me/avatar',
+        'PATCH',
+        { base64 },
+      );
+      if (this.token === token && this.profile)
+        this.profile = { ...this.profile, ...update };
     },
     async logout() {
       try {

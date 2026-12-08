@@ -3,6 +3,12 @@ import type { CartItem } from '@morishop/shared';
 import { request } from '../services/request';
 
 const CART_TAB_INDEX = 2;
+const TAB_PAGES = new Set([
+  'pages/index/index',
+  'pages/category/index',
+  'pages/cart/index',
+  'pages/user/index',
+]);
 
 /**
  * 购物车状态集中到一处：底部 Tab 角标、页面勾选、数量都读同一个 store，
@@ -80,15 +86,17 @@ export const useCartStore = defineStore('cart', {
       }
     },
     syncBadge() {
-      try {
-        if (this.count > 0)
-          uni.setTabBarBadge({
-            index: CART_TAB_INDEX,
-            text: this.count > 99 ? '99+' : String(this.count),
-          });
-        else uni.removeTabBarBadge({ index: CART_TAB_INDEX });
-      } catch {
-        // 非 Tab 页面调用会失败，忽略即可
+      const pages = getCurrentPages();
+      if (!TAB_PAGES.has(pages[pages.length - 1]?.route || '')) return;
+
+      if (this.count > 0) {
+        uni.setTabBarBadge({
+          index: CART_TAB_INDEX,
+          text: this.count > 99 ? '99+' : String(this.count),
+          fail() {},
+        });
+      } else {
+        uni.removeTabBarBadge({ index: CART_TAB_INDEX, fail() {} });
       }
     },
   },

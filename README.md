@@ -27,11 +27,11 @@ cp apps/miniapp/.env.example apps/miniapp/.env
 
 ### 1. 配置本地环境
 
-| 文件 | 需要确认的值 |
-| --- | --- |
-| 根目录 `.env` | 设置本地专用的 `MYSQL_ROOT_PASSWORD` 和 `MYSQL_PASSWORD`。 |
-| `apps/server/.env` | `DATABASE_URL` 使用 `mysql://morishop:<应用密码>@127.0.0.1:3307/morishop`，应用密码与根目录的 `MYSQL_PASSWORD` 一致。连接串中的特殊字符需进行 URL 编码。设置至少 12 位的 `ADMIN_PASSWORD`，保留演示配置 `NODE_ENV=development` 和 `ENABLE_MOCK=true`。 |
-| `apps/miniapp/.env` | 保留模板里的 `VITE_API_URL=http://127.0.0.1:3000/api/v1` 和 `VITE_ENABLE_MOCK=true`，用于同一台电脑上的模拟器演示。 |
+| 文件                | 需要确认的值                                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 根目录 `.env`       | 设置本地专用的 `MYSQL_ROOT_PASSWORD` 和 `MYSQL_PASSWORD`。                                                                                                                                                                                             |
+| `apps/server/.env`  | `DATABASE_URL` 使用 `mysql://morishop:<应用密码>@127.0.0.1:3307/morishop`，应用密码与根目录的 `MYSQL_PASSWORD` 一致。连接串中的特殊字符需进行 URL 编码。设置至少 12 位的 `ADMIN_PASSWORD`，保留演示配置 `NODE_ENV=development` 和 `ENABLE_MOCK=true`。 |
+| `apps/miniapp/.env` | 保留模板里的 `VITE_API_URL=http://127.0.0.1:3000/api/v1` 和 `VITE_ENABLE_MOCK=true`，用于同一台电脑上的模拟器演示。                                                                                                                                    |
 
 本地密码和真实微信登录凭证只放在本机环境文件中。使用已有的独立 MySQL 时，可跳过 Docker 步骤，并把 `DATABASE_URL` 改为对应实例。
 
@@ -58,11 +58,11 @@ PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma pnpm run db
 
 在项目根目录打开两个终端，每个终端运行一条命令。后台页面需要时再开第三个终端。
 
-| 用途 | 命令 | 就绪后 |
-| --- | --- | --- |
-| API | `pnpm run dev:server` | 终端显示 `MoriShop API`，端口为 `3000`。 |
-| 微信小程序 | `pnpm run dev:mp-weixin` | 终端显示 `Build complete. Watching for changes...`，开发编译已完成。 |
-| 管理后台 | `pnpm run dev:admin` | 打开 [本地管理后台](http://127.0.0.1:5173)，账号为 `admin`，密码为配置的 `ADMIN_PASSWORD`。`ADMIN_ORIGIN` 应与实际后台地址一致。 |
+| 用途       | 命令                     | 就绪后                                                                                                                           |
+| ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| API        | `pnpm run dev:server`    | 终端显示 `MoriShop API`，端口为 `3000`。                                                                                         |
+| 微信小程序 | `pnpm run dev:mp-weixin` | 终端显示 `Build complete. Watching for changes...`，开发编译已完成。                                                             |
+| 管理后台   | `pnpm run dev:admin`     | 打开 [本地管理后台](http://127.0.0.1:5173)，账号为 `admin`，密码为配置的 `ADMIN_PASSWORD`。`ADMIN_ORIGIN` 应与实际后台地址一致。 |
 
 在微信开发者工具中导入 `apps/miniapp/dist/dev/mp-weixin`，选择小程序模式并点击「编译」。使用自己的小程序 AppID 时，将它配置在 `apps/miniapp/src/manifest.json`。同机模拟器调试本地 API 时，可在开发者工具的本地设置中关闭合法域名校验。真机要使用手机可访问的 HTTPS API 和微信配置的合法域名。
 
@@ -80,11 +80,13 @@ curl -fsS http://127.0.0.1:3000/api/v1/home
 - `home` 成功但 `data.products.items` 为空时，确认已经在同一个开发数据库执行 `pnpm run db:seed`。
 - `home` 已返回商品时，回到模拟器点错误提示下方的重试按钮或重新编译。若仍失败，在开发者工具的 Network 或 Console 查看实际请求地址和错误，核对 `VITE_API_URL` 与合法域名设置。修改小程序的 `.env` 后需重启编译进程。
 
-## 演示登录和支付
+## 微信登录与模拟支付
 
-小程序 `.env` 的 `VITE_ENABLE_MOCK=true` 只在 `uni` 开发构建生效；服务端同时需要 `NODE_ENV=development` 和 `ENABLE_MOCK=true`。点击“我的 → 开发演示登录”，同一 demo-user 会话使用服务端持久化数据。
+1. 在 `apps/miniapp/src/manifest.json` 的 `mp-weixin.appid` 中填写自己的小程序 AppID，并确保微信开发者工具使用同一个 AppID 和有权限的微信账号。
+2. 在 `apps/server/.env` 的 `WECHAT_APPID` 和 `WECHAT_SECRET` 中填入同一小程序的 AppID 和 AppSecret，重启 API 与小程序编译。
+3. 在模拟器打开「我的 → 微信登录」。小程序通过 `uni.login` 获取一次性 code，服务端向微信换取 openid 后签发店铺会话。
 
-`pnpm run build` 为生产构建，小程序隐藏模拟入口。真实微信登录需服务端 WECHAT_APPID/WECHAT_SECRET；生产环境开启 ENABLE_MOCK 会拒绝启动。生产构建不提供模拟收款入口，正式微信支付接口明确返回 501，不能作为真实支付项目上线。
+小程序的 `VITE_ENABLE_MOCK=true` 和服务端的 `ENABLE_MOCK=true` 仅用于开发环境的模拟支付。生产构建隐藏模拟支付，生产 API 禁止启用模拟开关。真实支付接口预留并返回 501。
 
 ## 验收路径
 
@@ -96,7 +98,7 @@ curl -fsS http://127.0.0.1:3000/api/v1/home
 6. 小程序申请售后 → 后台审批 → 查看演示退款结果。
 7. 后台可维护商品/SKU库存、分类、优惠券和 Banner；用户列表为只读。
 
-图片是本地几何占位图；新增商品可用 `/static/product-1.png` 等现有资源，或配置小程序允许的 HTTPS 图片。Banner 链接使用已注册的小程序页面路径。搜索和价格排序支持游标分页；分类页为首批预览，点击“查看分类全部商品”进入分页列表。
+演示商品使用项目自带的商品图；新增商品可用 `/static/product-1.png` 等现有资源，或配置小程序允许的 HTTPS 图片。Banner 链接使用已注册的小程序页面路径。搜索和价格排序支持游标分页；分类页为首批预览，点击“查看分类全部商品”进入分页列表。
 
 ## 加载与渲染优化
 

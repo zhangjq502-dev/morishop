@@ -147,7 +147,7 @@ export async function createOrder(
             create: q.lines.map(({ sku, quantity }) => ({
               skuId: sku.id,
               productName: sku.product.name,
-              image: sku.product.image,
+              image: sku.image || sku.product.image,
               skuSnapshot: sku.specs as Prisma.InputJsonValue,
               priceCents: sku.priceCents,
               quantity,

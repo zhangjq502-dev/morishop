@@ -9,6 +9,7 @@ for (const [id, name] of [
   ['daily', '日常好物'],
 ])
   await db.category.upsert({ where: { id }, create: { id, name }, update: {} });
+const darkOrganizerImage = '/static/product-1-dark.png';
 const names = ['原木桌面收纳', '便携充电搭档', '日常随行杯', '棉麻收纳篮'];
 for (let i = 0; i < 4; i++) {
   const id = String(i + 1);
@@ -28,6 +29,7 @@ for (let i = 0; i < 4; i++) {
           id: `sku-${id}-${k}`,
           skuCode: `MORI-${id}-${k}`,
           specs: { 颜色: color },
+          image: i === 0 && k === 1 ? darkOrganizerImage : null,
           priceCents: BigInt([6900, 9900, 5900, 3900][i] + k * 1000),
           stock: 100,
         })),
@@ -35,6 +37,16 @@ for (let i = 0; i < 4; i++) {
     },
   });
 }
+// 只补旧版的演示规格图，保留后台已经配置的其他图片。
+await db.sku.updateMany({
+  where: {
+    id: 'sku-1-1',
+    skuCode: 'MORI-1-1',
+    product: { name: '原木桌面收纳' },
+    OR: [{ image: null }, { image: '/static/product-4.png' }],
+  },
+  data: { image: darkOrganizerImage },
+});
 await db.admin.upsert({
   where: { username: 'admin' },
   create: {

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { request } from '../../services/request';
-import { computed } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import type { ProductDetail } from '@morishop/shared';
 import SkuSelector from '../../components/SkuSelector.vue';
@@ -16,6 +15,23 @@ const quantity = ref(1);
 const sku = computed(() =>
   product.value?.skus.find((s) => s.id === selected.value),
 );
+const images = computed(() =>
+  Array.from(
+    new Set(
+      [sku.value?.image, product.value?.image].filter(
+        (image): image is string => Boolean(image),
+      ),
+    ),
+  ),
+);
+const maxQuantity = computed(() => Math.min(sku.value?.stock ?? 0, 99));
+const currentImage = ref(0);
+
+watch(sku, () => {
+  currentImage.value = 0;
+  quantity.value = Math.min(quantity.value, Math.max(1, maxQuantity.value));
+});
+
 // 页面路由参数来自商品卡片的 ?id=。详情加载完成后，初始选中第一个有货规格。
 onLoad(
   (q) =>
@@ -44,19 +60,24 @@ function openCart() {
     ><view v-if="busy">加载中…</view
     ><view v-if="error" class="error">{{ error }}</view
     ><view v-if="product"
-      ><swiper indicator-dots
-        ><swiper-item
-          ><image
-            :src="product.image"
+      ><swiper
+        v-if="images.length"
+        :current="currentImage"
+        :indicator-dots="images.length > 1"
+        @change="currentImage = $event.detail.current"
+      >
+        <swiper-item v-for="image in images" :key="image">
+          <image
+            :src="image"
             mode="aspectFit"
             style="width: 100%; height: 100%" /></swiper-item></swiper
       ><view class="section-title">{{ product.name }}</view
-      ><PriceText :value="sku?.priceCents || product.priceCents" /><view
+      ><PriceText :value="sku?.priceCents ?? product.priceCents" /><view
         class="panel"
         >{{ product.description }}</view
       ><SkuSelector v-model="selected" :skus="product.skus" /><QuantityStepper
         v-model="quantity"
-        :max="Math.min(sku?.stock || 0, 99)"
+        :max="maxQuantity"
       /><button
         :disabled="!sku || !sku.stock || quantity > sku.stock || busy"
         @click="add"

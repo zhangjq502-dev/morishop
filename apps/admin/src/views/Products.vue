@@ -59,6 +59,7 @@ function addSku() {
   form.value.skus.push({
     id: '',
     skuCode: '',
+    image: '',
     specs: { 颜色: '' },
     priceCents: 100,
     stock: 0,
@@ -73,6 +74,7 @@ async function save() {
       skus: form.value.skus.map((s, i) => ({
         ...s,
         ...(!s.id ? { id: undefined } : {}),
+        image: s.image?.trim() || null,
         specs: { 颜色: colors.value[i] },
       })),
     };
@@ -154,7 +156,14 @@ async function unpublish(id: string) {
         <el-form-item label="SKU编码"
           ><el-input v-model="s.skuCode" /></el-form-item
         ><el-form-item label="颜色规格"
-          ><el-input v-model="colors[i]" /></el-form-item
+          ><el-input v-model="colors[i]"
+        /></el-form-item>
+        ><el-form-item label="规格图片">
+          <el-input
+            v-model="s.image"
+            maxlength="500"
+            placeholder="留空时使用商品封面"
+          /> </el-form-item
         ><el-form-item label="价格（分）"
           ><el-input-number
             v-model="s.priceCents"
